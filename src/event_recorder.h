@@ -179,7 +179,7 @@ private:
     // Default-on for field testing: an old binary running against the new .so
     // records without any SetConfig call. Disable via
     // SetConfig(EventRecording_v1{enable=false}).
-    bool enabled_ = true;
+    bool enabled_ = false;   // v2.1.1: off until SetConfig(EventRecording_v1{enable=true})
     int pre_frames_ = 300;
     int post_frames_ = 300;
     bool store_raw_ = true;          // false = json-only (no .raw/.bg at finalize)

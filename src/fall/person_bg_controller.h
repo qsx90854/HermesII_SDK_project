@@ -13,6 +13,8 @@ public:
  PersonBgController();~PersonBgController();
  void Configure(const VisionSDK::BackgroundControl_v1* config);
  bool enabled() const;
+ // Stop YOLO BG control after a runtime error (logs the reason); enabled() becomes false.
+ void Disable(const char* reason);
  // Invalid background is represented by current image, never by a synthetic dark floor.
  void MaskUnknown(uint8_t* bg,const uint8_t* now,int w,int h);
 // Called per SDK frame on the SDK thread; stamp is source time in milliseconds.

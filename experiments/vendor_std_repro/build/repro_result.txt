@@ -1,0 +1,68 @@
+==== /nfs/HermesII_SDK/experiments/vendor_std_repro/build/libprobe_plain.so ====
+[TEST] T0 executable formats numbers (baseline)
+    executable formats: [int=12345 double=0.25]
+  => PASS
+[TEST] T1 .so sees num_put facet in classic locale
+    has_facet<num_put> in .so = 1 (expect 1)
+  => PASS
+[TEST] T2 .so use_facet<num_put> does not throw bad_cast
+    use_facet<num_put> threw bad_cast = 0 (expect 0)
+  => PASS
+[TEST] T3 .so formats numbers with ostringstream
+    .so formats: [int=12345 double=0.25] stream_fail=0 (expect [int=12345 double=0.25], 0)
+  => PASS
+[TEST] T4 .so strings used only inside .so
+  => PASS
+[TEST] T5 executable empty string assigned inside .so
+    after assign: [assigned inside probe .so (long enough to allocate a new rep)]
+  => PASS
+[TEST] T6 .so empty string deleted by executable
+    delete of .so-created empty string returned
+  => PASS
+RESULT /nfs/HermesII_SDK/experiments/vendor_std_repro/build/libprobe_plain.so: PASS (0 failing tests)
+
+==== /nfs/HermesII_SDK/experiments/vendor_std_repro/build/libprobe_static_vendor.so ====
+[TEST] T0 executable formats numbers (baseline)
+    executable formats: [int=12345 double=0.25]
+  => PASS
+[TEST] T1 .so sees num_put facet in classic locale
+    has_facet<num_put> in .so = 0 (expect 1)
+  => FAIL
+[TEST] T2 .so use_facet<num_put> does not throw bad_cast
+    use_facet<num_put> threw bad_cast = 1 (expect 0)
+  => FAIL
+[TEST] T3 .so formats numbers with ostringstream
+    .so formats: [int=] stream_fail=1 (expect [int=12345 double=0.25], 0)
+  => FAIL
+[TEST] T4 .so strings used only inside .so
+  => PASS
+[TEST] T5 executable empty string assigned inside .so
+  => CRASH (signal 11: Segmentation fault)
+[TEST] T6 .so empty string deleted by executable
+    delete of .so-created empty string returned
+  => PASS
+RESULT /nfs/HermesII_SDK/experiments/vendor_std_repro/build/libprobe_static_vendor.so: REPRODUCED / FAIL (4 failing tests)
+
+==== /nfs/HermesII_SDK/experiments/vendor_std_repro/build/libprobe_isolated_vendor.so ====
+[TEST] T0 executable formats numbers (baseline)
+    executable formats: [int=12345 double=0.25]
+  => PASS
+[TEST] T1 .so sees num_put facet in classic locale
+    has_facet<num_put> in .so = 1 (expect 1)
+  => PASS
+[TEST] T2 .so use_facet<num_put> does not throw bad_cast
+    use_facet<num_put> threw bad_cast = 0 (expect 0)
+  => PASS
+[TEST] T3 .so formats numbers with ostringstream
+    .so formats: [int=12345 double=0.25] stream_fail=0 (expect [int=12345 double=0.25], 0)
+  => PASS
+[TEST] T4 .so strings used only inside .so
+  => PASS
+[TEST] T5 executable empty string assigned inside .so
+    after assign: [assigned inside probe .so (long enough to allocate a new rep)]
+  => PASS
+[TEST] T6 .so empty string deleted by executable
+    delete of .so-created empty string returned
+  => PASS
+RESULT /nfs/HermesII_SDK/experiments/vendor_std_repro/build/libprobe_isolated_vendor.so: PASS (0 failing tests)
+

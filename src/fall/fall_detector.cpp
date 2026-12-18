@@ -4951,7 +4951,14 @@ StatusCode FallDetector::Detect(const Image& input_frame, bool& is_fall)
     long long t_logic_start = 0;
     #endif
 
-    if (pImpl->config.enable_fall_and_bed_exit) {
+    // v2.1.1: fall / bed-exit are switched separately. The shared pipeline runs if
+    // either is on; a disabled one is only masked at the output (after safety.filter
+    // and in the callback / IsObjectBedExit), so the enabled one sees exactly the same
+    // internal state as when both are on. Both off == old master switch off.
+    const bool fall_enabled = pImpl->config.enable_fall_and_bed_exit && pImpl->config.enable_fall_detection;
+    const bool bed_exit_enabled = pImpl->config.enable_fall_and_bed_exit && pImpl->config.enable_bed_exit_detection;
+
+    if (fall_enabled || bed_exit_enabled) {
     #if ENABLE_PERF_PROFILING
     t_me_start = pImpl->get_now_us();
     #endif
@@ -8030,8 +8037,16 @@ StatusCode FallDetector::Detect(const Image& input_frame, bool& is_fall)
     // Runs here to use the latest pImpl->current_objects found in this frame
 #ifdef HERMES_ENABLE_PERSON
     if(pImpl->person_bg.enabled()) {
-        pImpl->person_bg.Step(frame.timestamp,wrapper.getData(),pImpl->backgroundFrame.getData(),W,H,
-            pImpl->config.grid_cols,pImpl->config.grid_rows,pImpl->current_objects);
+        // A YOLO/NPU failure must not take down the caller: disable YOLO BG control
+        // (and person confirmation, which depends on it) and continue with the
+        // standard background update from the next frame on.
+        try {
+            pImpl->person_bg.Step(frame.timestamp,wrapper.getData(),pImpl->backgroundFrame.getData(),W,H,
+                pImpl->config.grid_cols,pImpl->config.grid_rows,pImpl->current_objects);
+        } catch(const std::exception& e) {
+            pImpl->person_bg.Disable(e.what());
+            pImpl->safety.confirm=false;
+        }
     } else
 #endif
     if (pImpl->config.bg_update_interval_frames > 0) {
@@ -8070,6 +8085,8 @@ StatusCode FallDetector::Detect(const Image& input_frame, bool& is_fall)
         for(auto&[id,q]:pImpl->safety.tracks)if(q.rejected){auto it=pImpl->observation_states.find(id);if(it!=pImpl->observation_states.end()){auto&v=it->second;v.is_active=v.waiting_for_deceleration=false;v.post_fall_counter=0;v.frames_observed=0;v.momentum_samples.clear();}}
     }
 #endif
+    // Fall output disabled (v2.1.1): mask the result last, after every path that can set it.
+    if(!fall_enabled){is_fall=false;for(auto& obj:pImpl->current_objects)obj.is_fall_this_frame=false;}
     timing.next(14);
     pImpl->safety.write(pImpl->frame_idx,pImpl->current_objects,pImpl->full_frame_objects,pImpl->observation_states,pImpl->config.grid_cols,pImpl->config.grid_rows,pImpl->observation_frame_limit);
     if(pImpl->identity_a.enabled())pImpl->identity_a.write(pImpl->frame_idx);
@@ -8096,7 +8113,7 @@ StatusCode FallDetector::Detect(const Image& input_frame, bool& is_fall)
         // the whole map kept reporting is_bed_exit=true for objects that had
         // already left the scene (ghost alarms for up to tracking_ttl frames).
         bool any_bed_exit = false;
-        for (const auto& obj : pImpl->current_objects) {
+        if (bed_exit_enabled) for (const auto& obj : pImpl->current_objects) {
             auto it = pImpl->object_bed_exit_status.find(obj.id);
             if (it != pImpl->object_bed_exit_status.end() && it->second) {
                 any_bed_exit = true;
@@ -8105,8 +8122,8 @@ StatusCode FallDetector::Detect(const Image& input_frame, bool& is_fall)
         }
         event.is_bed_exit = any_bed_exit;
         // event.is_weak_movement = false; // NOT IN STRUCT
-        event.is_strong = (pImpl->fall_consecutive_frames >= pImpl->config.fall_strong_threshold); // Heuristic
-        event.confidence = (float)pImpl->fall_consecutive_frames / 10.0f; // Simplified
+        event.is_strong = fall_enabled && (pImpl->fall_consecutive_frames >= pImpl->config.fall_strong_threshold); // Heuristic
+        event.confidence = fall_enabled ? (float)pImpl->fall_consecutive_frames / 10.0f : 0.0f; // Simplified
         if(event.confidence > 1.0f) event.confidence = 1.0f;
         
         // Face Info
@@ -8260,6 +8277,7 @@ const std::vector<MotionObject>& FallDetector::GetMotionObjects() const {
 }
 
 bool FallDetector::IsObjectBedExit(int id) const {
+    if (!pImpl->config.enable_fall_and_bed_exit || !pImpl->config.enable_bed_exit_detection) return false;
     auto it = pImpl->object_bed_exit_status.find(id);
     return (it != pImpl->object_bed_exit_status.end()) && it->second;
 }

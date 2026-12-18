@@ -31,5 +31,10 @@ public:
 // Windows may discard queued work on shutdown; never depend on a final result.
 // The controller recreates the detector after a stream reset when needed.
  virtual void Shutdown()=0;
+// Stream reset without reloading: finish/discard any outstanding request and clear
+// its admission demand, keeping model/runtime resources loaded. Returns false if the
+// backend cannot do this; the controller then falls back to Shutdown() + recreate.
+// NPU overrides this so a reset never re-enters hermes_npu::acquire() mid-stream.
+ virtual bool Reset(){return false;}
 };
 }

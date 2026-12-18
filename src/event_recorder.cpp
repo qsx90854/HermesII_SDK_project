@@ -329,7 +329,10 @@ EventRecorder::~EventRecorder() {
 void EventRecorder::Configure(bool enable, int pre_frames, int post_frames, bool store_raw) {
     std::lock_guard<std::mutex> api_lk(api_mtx_);
     if (enable) shutdown_ = false;   // allow re-enable after a Shutdown
-    enabled_ = enable && hermes_io::enabled();
+    // v2.1.1: event recording is a product feature the system integrator turns on
+    // via EventRecording_v1.enable -- NOT gated by hermes_io (that policy only
+    // blocks debug logs/images; self-test / PC-analysis output stay gated below).
+    enabled_ = enable;
     if (pre_frames >= 0) pre_frames_ = pre_frames;
     if (post_frames >= 0) post_frames_ = post_frames;
     store_raw_ = store_raw;
@@ -580,7 +583,6 @@ void EventRecorder::CloseRing() {
 }
 
 void EventRecorder::PushFrame(const Image& img) {
-    if(!hermes_io::enabled())return;
     std::lock_guard<std::mutex> api_lk(api_mtx_);
     if (shutdown_ || !enabled_ || failed_) return;
     if (!img.data || img.width <= 0 || img.height <= 0 || img.channels <= 0) return;
@@ -685,7 +687,6 @@ void EventRecorder::PushFrame(const Image& img) {
 }
 
 void EventRecorder::OnEvent(const VisionSDKEvent& event, std::vector<uint8_t>&& bg_image) {
-    if(!hermes_io::enabled())return;
     std::lock_guard<std::mutex> api_lk(api_mtx_);
     if (shutdown_ || !enabled_ || failed_) return;
 #if EVENT_RECORDER_PC_ANALYSIS
@@ -1386,12 +1387,15 @@ void EventRecorder::RunFinalize(const FinalizeJob& job) {
                 "\"enable_post_bed_exit_threshold\": %s, "
                 "\"post_bed_exit_threshold_multiplier\": %.4f, "
                 "\"projection_use_foreground\": %s, \"enable_edge_drop_filter\": %s, "
-                "\"enable_fall_and_bed_exit\": %s},\n",
+                "\"enable_fall_and_bed_exit\": %s, "
+                "\"enable_fall_detection\": %s, \"enable_bed_exit_detection\": %s},\n",
                 c.enable_post_bed_exit_threshold ? "true" : "false",
                 (double)c.post_bed_exit_threshold_multiplier,
                 c.projection_use_foreground ? "true" : "false",
                 c.enable_edge_drop_filter ? "true" : "false",
-                c.enable_fall_and_bed_exit ? "true" : "false");
+                c.enable_fall_and_bed_exit ? "true" : "false",
+                c.enable_fall_detection ? "true" : "false",
+                c.enable_bed_exit_detection ? "true" : "false");
         } else {
             js += "    \"fall_detection_v3\": null,\n";
         }

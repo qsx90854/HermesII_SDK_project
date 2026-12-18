@@ -9,6 +9,7 @@
 #include <map>
 #include <stdexcept>
 #include <chrono>
+#include <cstdio>
 namespace hermes_person {
 static std::string env(const char*k,const std::string&v=""){auto s=std::getenv(k);return s?s:v;}
 static double number(const char*k,double def,double lo,double hi){auto s=env(k);if(s.empty())return def;size_t n=0;double v=std::stod(s,&n);if(n!=s.size()||!std::isfinite(v)||v<lo||v>hi)throw std::runtime_error(std::string("Invalid ")+k);return v;}
@@ -25,6 +26,21 @@ struct PersonBgController::Impl {
  bool history_two=hermes_safety::flag("HERMES_PERSON_HISTORY_TWO");Config detector_config;
  uint64_t interval=4000,delay=2000,hold=14000,last=0,next=0,serial=0,request_time=0;int w=0,h=0,cols=0,rows=0;
  float base=.08f,increment=.04f,maximum=.32f,margin=.10f;bool pending=false,started=false,finished=false;Result delayed;
+ uint64_t resets=0;  // stream resets after start (diagnostic, see step())
+ uint64_t busy=0;    // submit attempts refused by the NPU admission gate (face/other client busy)
+ static constexpr uint64_t kStatsEvery=300;  // [PersonBG][Stats] period in frames (v2.1.2)
+ // Cumulative YOLO statistics; printed in production too so integrators can confirm
+ // that YOLO results really reach the background update (applied > 0, stale ~ 0).
+ void print_stats(uint64_t ts){
+  int valid_blocks=int(std::count(valid.begin(),valid.end(),uint8_t(1)));
+  std::printf("[PersonBG][Stats] frames=%llu ts=%llu yolo: submitted=%llu applied=%llu failed=%llu stale=%llu busy=%llu pending=%d "
+              "avg_infer=%.1f ms | stream_resets=%llu | protections=%zu valid_blocks=%d/%d interval=%llu ms\n",
+              (unsigned long long)timing_frame,(unsigned long long)ts,(unsigned long long)submitted,(unsigned long long)success,
+              (unsigned long long)failed,(unsigned long long)stale,(unsigned long long)busy,int(pending),
+              success?infer_ms/double(success):0.0,(unsigned long long)resets,protections.size(),valid_blocks,cols*rows,
+              (unsigned long long)interval);
+  std::fflush(stdout);
+ }
  std::unique_ptr<Detector> detector;
  std::vector<uint8_t> valid,source,moved;std::vector<unsigned> misses;std::vector<float> alpha;
  std::vector<Track> captured;std::map<int,Track> previous;
@@ -60,10 +76,25 @@ struct PersonBgController::Impl {
  void step(uint64_t ts,const uint8_t* now,uint8_t* bg,int iw,int ih,int gc,int gr,const std::vector<VisionSDK::MotionObject>&objects){
   if(!on)return;hermes_timing::Frame timing(stage_timing,timing_frame++,ts);auto begin=std::chrono::steady_clock::now();if(iw<=0||ih<=0||gc<=0||gr<=0||gc>iw||gr>ih)throw std::runtime_error("Invalid BG grid");
   if(!started||iw!=w||ih!=h||gc!=cols||gr!=rows||ts<=last||ts-last>1000){
+   // A reset after start drops pending YOLO work, protections and per-block BG
+   // validity, so frequent resets silently break person-aware BG updates. Log why
+   // (first 10, then every 100th). Typical cause: timestamps not in milliseconds.
+   if(started&&(++resets<=10||resets%100==0)){
+    if(iw!=w||ih!=h||gc!=cols||gr!=rows)
+     std::printf("[PersonBG] stream reset #%llu: geometry %dx%d grid %dx%d -> %dx%d grid %dx%d\n",(unsigned long long)resets,w,h,cols,rows,iw,ih,gc,gr);
+    else if(ts<=last)
+     std::printf("[PersonBG] stream reset #%llu: timestamp not increasing (ts=%llu last=%llu)\n",(unsigned long long)resets,(unsigned long long)ts,(unsigned long long)last);
+    else
+     std::printf("[PersonBG] stream reset #%llu: timestamp gap %llu ms > 1000 (ts=%llu last=%llu)%s\n",(unsigned long long)resets,(unsigned long long)(ts-last),(unsigned long long)ts,(unsigned long long)last,
+                 ts-last>=10000?" -- SDK timestamps must be milliseconds":"");
+    std::fflush(stdout);
+   }
    // Drain old asynchronous work before accepting a new stream/geometry.
 #ifdef HERMES_ENABLE_NPU_PERSON
    // Cancel an unadmitted deadline too; old stream priority must not survive reset.
-   if(started){detector->Shutdown();detector=createDetector(detector_config);}
+   // Reset() keeps the model loaded: recreating here re-entered hermes_npu::acquire()
+   // on whatever thread the caller used for this frame and aborted mediad (v2.1.1).
+   if(started&&!detector->Reset()){detector->Shutdown();detector=createDetector(detector_config);}
 #else
    if(pending&&!offline){detector->Shutdown();Result discard;detector->TryGetResult(discard);detector=createDetector(detector_config);}
 #endif
@@ -123,20 +154,28 @@ struct PersonBgController::Impl {
 // Only the top grid row is cropped, preserving packed pitch=w. Backend must not add
 // this crop offset. The source copy supports changes detected while inference is pending.
   timing.next(10);
-  if(ts>=next){next=ts+interval;if(!pending){++serial;bool accepted=true;if(offline)delayed=runOffline(*detector,now+crop_top*w,w,h-crop_top,ts,serial);else accepted=detector->TrySubmit(now+crop_top*w,w,h-crop_top,ts,serial);if(!accepted){
+  if(ts>=next){next=ts+interval;if(!pending){++serial;bool accepted=true;if(offline)delayed=runOffline(*detector,now+crop_top*w,w,h-crop_top,ts,serial);else accepted=detector->TrySubmit(now+crop_top*w,w,h-crop_top,ts,serial);if(!accepted){++busy;
 #ifdef HERMES_ENABLE_NPU_PERSON
  next=ts;
 #endif
  }if(accepted){pending=true;request_time=ts;++submitted;source.assign(now,now+size_t(w)*h);moved.assign(cols*rows,0);captured=current;bridges.clear();for(auto&t:current)bridges[t.id]={};}}}
   timing.next(11);
   previous=std::move(curr);last=ts;control_ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
+  if(timing_frame%kStatsEvery==0)print_stats(ts);
  }
+ // Runtime failure: stop YOLO BG control and let the SDK fall back to the standard
+ // background update instead of failing every frame.
+ void disable(const char* why){if(!on)return;
+  std::printf("[PersonBG] YOLO background control DISABLED: %s -- falling back to standard background update\n",why);std::fflush(stdout);
+  try{if(detector)detector->Shutdown();}catch(const std::exception& e){std::printf("[PersonBG] detector shutdown after error failed: %s\n",e.what());std::fflush(stdout);}
+  on=false;pending=false;history.clear();}
  void finish(){if(!on||finished)return;stage_timing.finish("bg_controller_timing.csv");finished=true;detector->Shutdown();if(!logging)return;if(events.is_open())events.flush();if(blocks.is_open())blocks.flush();if(boxes_log.is_open())boxes_log.flush();if(protection_log.is_open())protection_log.flush();std::ofstream f("person_bg_summary.json");f<<"{\"width\":"<<w<<",\"height\":"<<h<<",\"grid_cols\":"<<cols<<",\"grid_rows\":"<<rows<<",\"submitted\":"<<submitted<<",\"successful_applied\":"<<success<<",\"failed\":"<<failed<<",\"stale\":"<<stale<<",\"updates\":"<<updates<<",\"pending_at_end\":"<<pending<<",\"inference_ms\":"<<infer_ms<<",\"controller_ms_includes_sync_inference\":"<<control_ms<<",\"interval_ms\":"<<interval<<",\"delay_ms\":"<<delay<<",\"offline\":"<<offline<<"}";if(!f||!events||(trace&&(!blocks||!boxes_log)))throw std::runtime_error("Person BG log write failed");}
 };
 PersonBgController::PersonBgController():impl_(new Impl){}
 PersonBgController::~PersonBgController()=default;
 void PersonBgController::Configure(const VisionSDK::BackgroundControl_v1* config){impl_.reset(new Impl(config));}
 bool PersonBgController::enabled()const{return impl_->on;}
+void PersonBgController::Disable(const char* reason){impl_->disable(reason);}
 void PersonBgController::MaskUnknown(uint8_t*b,const uint8_t*n,int w,int h){if(impl_->finished)return;impl_->mask(b,n,w,h);}
 void PersonBgController::Step(uint64_t t,const uint8_t*n,uint8_t*b,int w,int h,int c,int r,const std::vector<VisionSDK::MotionObject>&o){if(impl_->finished)return;impl_->step(t,n,b,w,h,c,r,o);}
 const std::deque<hermes_safety::YoloSample>& PersonBgController::History()const{return impl_->history;}

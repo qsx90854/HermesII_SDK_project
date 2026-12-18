@@ -6,9 +6,23 @@ MPP ?= /home/mark/nn_release/npu_inference/mpp
 OUT ?= $(SDK)/build/npu_people
 FILE_OUTPUT ?= 1
 RUNNER_NAME ?= sdk_gray_npu
-CPPFLAGS := -DHERMES_ENABLE_FILE_OUTPUT=$(FILE_OUTPUT) -I$(SDK)/include -I$(SDK)/src -I$(MPP)/include -I$(MPP)/drv_include -DHERMES_ENABLE_NPU_PERSON=1 -DHERMES_ENABLE_PERSON=1 -DHERMES_BG_STABILITY=1
+# Event-recording storage backend (v2.1.1+: chunk is the release default).
+#   chunk = append frames into rolling chunk files, events only write meta
+#           (no finalize read-back/rewrite I/O spike; see 事件錄影_chunk儲存架構設計.md)
+#   ring  = legacy mmap ring + per-event .raw   (make ... EVENT_RECORDER=ring)
+EVENT_RECORDER ?= chunk
+ifeq ($(EVENT_RECORDER),chunk)
+RECORDER_FLAGS := -DEVENT_RECORDER_CHUNK_BACKEND=1
+RECORDER_SOURCES := src/event_recorder.cpp src/event_recorder_chunk.cpp
+else ifeq ($(EVENT_RECORDER),ring)
+RECORDER_FLAGS :=
+RECORDER_SOURCES := src/event_recorder.cpp
+else
+$(error EVENT_RECORDER must be chunk or ring)
+endif
+CPPFLAGS := -DHERMES_ENABLE_FILE_OUTPUT=$(FILE_OUTPUT) $(RECORDER_FLAGS) -I$(SDK)/include -I$(SDK)/src -I$(MPP)/include -I$(MPP)/drv_include -DHERMES_ENABLE_NPU_PERSON=1 -DHERMES_ENABLE_PERSON=1 -DHERMES_BG_STABILITY=1
 CXXFLAGS := -std=c++17 -O3 -g -Wall -fPIC -mcpu=cortex-a7 -mfloat-abi=hard -mfpu=neon-vfpv4 -MMD -MP
-SOURCES := src/HermesII_sdk.cpp src/fall/fall_detector.cpp src/fall/person_bg_controller.cpp src/ai/person_detector_npu.cpp src/ai/npu_runtime.cpp src/ai/face_detector.cpp src/ai/model_runner.cpp src/ai/blaze_face_detect_parser.cpp src/image_process/image_process.cpp src/fusion/image_fusion.cpp src/event_recorder.cpp
+SOURCES := src/HermesII_sdk.cpp src/fall/fall_detector.cpp src/fall/person_bg_controller.cpp src/ai/person_detector_npu.cpp src/ai/npu_runtime.cpp src/ai/face_detector.cpp src/ai/model_runner.cpp src/ai/blaze_face_detect_parser.cpp src/image_process/image_process.cpp src/fusion/image_fusion.cpp $(RECORDER_SOURCES)
 SOURCES += src/ai/abi_diagnostic.cpp
 OBJECTS := $(addprefix $(OUT)/,$(SOURCES:.cpp=.o))
 VENDOR_ARCHIVES := $(wildcard $(MPP)/linux/va12c/lib/npu/*.a) $(MPP)/linux/va12c/lib/libmpi.a

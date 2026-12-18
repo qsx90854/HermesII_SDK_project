@@ -1,0 +1,13 @@
+== libprobe_plain.so
+    68: 000081c0    16 OBJECT  WEAK   DEFAULT   23 _ZNSs4_Rep20_S_empty_rep_storageE
+   140: 000081e4     4 OBJECT  WEAK   DEFAULT   23 _ZNSt7num_putIcSt19ostreambuf_iteratorIcSt11char_traitsIcEEE2idE
+   453: 000081c0    16 OBJECT  WEAK   DEFAULT   23 _ZNSs4_Rep20_S_empty_rep_storageE
+   463: 000081e4     4 OBJECT  WEAK   DEFAULT   23 _ZNSt7num_putIcSt19ostreambuf_iteratorIcSt11char_traitsIcEEE2idE
+== libprobe_static_vendor.so
+  6318: 00141bf4    16 OBJECT  LOCAL  DEFAULT   25 _ZNSs4_Rep20_S_empty_rep_storageE
+  6402: 00141c18     4 OBJECT  LOCAL  DEFAULT   25 _ZNSt7num_putIcSt19ostreambuf_iteratorIcSt11char_traitsIcEEE2idE
+== libprobe_isolated_vendor.so
+    82: 000091c0    16 OBJECT  WEAK   DEFAULT   23 _ZNSs4_Rep20_S_empty_rep_storageE
+   154: 000091e4     4 OBJECT  WEAK   DEFAULT   23 _ZNSt7num_putIcSt19ostreambuf_iteratorIcSt11char_traitsIcEEE2idE
+   466: 000091c0    16 OBJECT  WEAK   DEFAULT   23 _ZNSs4_Rep20_S_empty_rep_storageE
+   477: 000091e4     4 OBJECT  WEAK   DEFAULT   23 _ZNSt7num_putIcSt19ostreambuf_iteratorIcSt11char_traitsIcEEE2idE

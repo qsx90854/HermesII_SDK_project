@@ -186,7 +186,7 @@ EventRecorderChunk::~EventRecorderChunk() { Shutdown(); }
 void EventRecorderChunk::Configure(bool enable, int pre_frames, int post_frames, bool store_raw) {
     std::lock_guard<std::mutex> api_lk(api_mtx_);
     if (enable) shutdown_ = false;
-    enabled_ = enable && hermes_io::enabled();
+    enabled_ = enable;   // v2.1.1: product feature, not gated by hermes_io (see EventRecorder::Configure)
     if (pre_frames >= 0) pre_frames_ = pre_frames;
     if (post_frames >= 0) post_frames_ = post_frames;
     store_raw_ = store_raw;
@@ -357,7 +357,6 @@ bool EventRecorderChunk::InitStorage(int width, int height, int channels) {
 }
 
 void EventRecorderChunk::PushFrame(const Image& img) {
-    if(!hermes_io::enabled())return;
     std::lock_guard<std::mutex> api_lk(api_mtx_);
     if (shutdown_ || !enabled_ || failed_) return;
     if (!ready_) {
@@ -484,7 +483,6 @@ void EventRecorderChunk::SpoolerLoop() {
 }
 
 void EventRecorderChunk::OnEvent(const VisionSDKEvent& event, std::vector<uint8_t>&& bg_image) {
-    if(!hermes_io::enabled())return;
     std::lock_guard<std::mutex> api_lk(api_mtx_);
     if (shutdown_ || !enabled_ || failed_ || !ready_ || write_seq_ == 0) return;
 
@@ -854,10 +852,12 @@ void EventRecorderChunk::WriteMeta(const MetaJob& job) {
                     c.perspective_point_y, c.min_trigger_area, (double)c.bed_pixel_ratio_threshold, c.momentum_calc_type);
             AppendF(js, "\"enable_post_bed_exit_threshold\": %s, \"post_bed_exit_threshold_multiplier\": %.4f, "
                         "\"projection_use_foreground\": %s, \"enable_edge_drop_filter\": %s, "
-                        "\"enable_fall_and_bed_exit\": %s},\n",
+                        "\"enable_fall_and_bed_exit\": %s, "
+                        "\"enable_fall_detection\": %s, \"enable_bed_exit_detection\": %s},\n",
                     c.enable_post_bed_exit_threshold ? "true" : "false", (double)c.post_bed_exit_threshold_multiplier,
                     c.projection_use_foreground ? "true" : "false", c.enable_edge_drop_filter ? "true" : "false",
-                    c.enable_fall_and_bed_exit ? "true" : "false");
+                    c.enable_fall_and_bed_exit ? "true" : "false",
+                    c.enable_fall_detection ? "true" : "false", c.enable_bed_exit_detection ? "true" : "false");
         } else js += "    \"fall_detection_v3\": null,\n";
         if (job.has_image_cfg) {
             const ImageRelated_v1& c = job.cfg_image;

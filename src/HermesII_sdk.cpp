@@ -16,9 +16,20 @@
 #include <cstring>
 #include <cstddef>  // offsetof — for ABI-safe partial config copy (see SetConfig)
 #include <cstdlib>  // getenv/atoi (stress mode)
+#include <cstdio>
+#include <cstdint>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 // Note: Do not wrap entire file in namespace VisionSDK
 // to avoid "VisionSDK::VisionSDK::" confusion if using prefix.
+
+namespace {
+    // Kernel thread id (matches gdb "LWP"), used only for diagnostics.
+    long CurrentTid() { return (long)syscall(SYS_gettid); }
+    // Rate limit for repeated diagnostics: first 10, then every 100th.
+    bool LogOften(uint64_t n) { return n <= 10 || n % 100 == 0; }
+}
 
 namespace VisionSDK {
     // Event-recorder backend selection. Default: the mmap-ring EventRecorder.
@@ -86,6 +97,90 @@ namespace VisionSDK {
         int stress_interval_ = 0;
         bool stress_read_ = false;
 
+        // ---- Input diagnostics (v2.1.1) ----
+        // SetInputMemory() timestamps must be monotonic milliseconds and all SDK calls
+        // must come from one thread. Violations broke person-aware BG updates and
+        // (with thread hopping) aborted mediad, so they are reported on stdout,
+        // rate-limited, plus a summary every 300 frames.
+        long init_tid = 0, last_tid = 0;
+        uint64_t diag_frames = 0, diag_last_ts = 0;
+        uint64_t ts_backward = 0, ts_gaps = 0, thread_changes = 0, api_errors = 0;
+        uint64_t win_count = 0, win_min = UINT64_MAX, win_max = 0, win_sum = 0;
+        int big_gap_run = 0;
+        bool unit_hint_printed = false;
+
+        void DiagnoseInput(int w, int h, int ch, uint64_t ts) {
+            const long tid = CurrentTid();
+            bool printed = false;
+            if (diag_frames == 0) {
+                std::printf("[SDK][Input] first frame %dx%dx%d ts=%llu, thread tid=%ld (Init tid=%ld)\n",
+                            w, h, ch, (unsigned long long)ts, tid, init_tid);
+                printed = true;
+            } else {
+                if (tid != last_tid && LogOften(++thread_changes)) {
+                    std::printf("[SDK][Thread] ProcessNextFrame on tid=%ld (previous %ld, Init %ld), change #%llu"
+                                " -- call all SDK APIs from one thread\n",
+                                tid, last_tid, init_tid, (unsigned long long)thread_changes);
+                    printed = true;
+                }
+                if (ts <= diag_last_ts) {
+                    big_gap_run = 0;
+                    if (LogOften(++ts_backward)) {
+                        std::printf("[SDK][TS] timestamp not increasing: ts=%llu last=%llu (#%llu)\n",
+                                    (unsigned long long)ts, (unsigned long long)diag_last_ts, (unsigned long long)ts_backward);
+                        printed = true;
+                    }
+                } else {
+                    const uint64_t d = ts - diag_last_ts;
+                    if (diag_frames < 5) {
+                        std::printf("[SDK][TS] frame %llu ts=%llu delta=%llu ms\n",
+                                    (unsigned long long)diag_frames, (unsigned long long)ts, (unsigned long long)d);
+                        printed = true;
+                    }
+                    ++win_count; win_sum += d;
+                    if (d < win_min) win_min = d;
+                    if (d > win_max) win_max = d;
+                    if (d > 1000) {
+                        big_gap_run = (d >= 10000) ? big_gap_run + 1 : 0;
+                        if (LogOften(++ts_gaps)) {
+                            std::printf("[SDK][TS] timestamp gap %llu ms > 1000 (ts=%llu last=%llu, #%llu)\n",
+                                        (unsigned long long)d, (unsigned long long)ts, (unsigned long long)diag_last_ts,
+                                        (unsigned long long)ts_gaps);
+                            printed = true;
+                        }
+                        if (big_gap_run >= 5 && !unit_hint_printed) {
+                            unit_hint_printed = true;
+                            std::printf("[SDK][TS] WARNING: %d consecutive frame intervals >= 10000 -- timestamps look like"
+                                        " microseconds; SetInputMemory() expects milliseconds\n", big_gap_run);
+                            printed = true;
+                        }
+                    } else {
+                        big_gap_run = 0;
+                    }
+                }
+            }
+            if (win_count >= 300) {
+                std::printf("[SDK][TS] last %llu intervals: min/avg/max = %llu/%llu/%llu ms; totals: non-increasing=%llu,"
+                            " gaps>1000ms=%llu, thread changes=%llu\n",
+                            (unsigned long long)win_count, (unsigned long long)win_min,
+                            (unsigned long long)(win_sum / win_count), (unsigned long long)win_max,
+                            (unsigned long long)ts_backward, (unsigned long long)ts_gaps, (unsigned long long)thread_changes);
+                win_count = 0; win_sum = 0; win_max = 0; win_min = UINT64_MAX;
+                printed = true;
+            }
+            last_tid = tid; diag_last_ts = ts; ++diag_frames;
+            if (printed) std::fflush(stdout);
+        }
+
+        // Reports an exception caught at the public API boundary (rate-limited).
+        void ReportApiError(const char* api, const char* what) {
+            if (LogOften(++api_errors)) {
+                std::printf("[SDK][ERROR] %s failed: %s (error #%llu, tid=%ld)\n",
+                            api, what, (unsigned long long)api_errors, CurrentTid());
+                std::fflush(stdout);
+            }
+        }
+
         // FallDetector fires events synchronously inside Detect(). This wrapper
         // feeds fall / bed-exit events into the recorder before forwarding them
         // to the user's callback. Idempotent: SetConfig(EventRecording_v1) and
@@ -94,7 +189,9 @@ namespace VisionSDK {
             if (impl->internal_callback_registered) return;
             impl->internal_callback_registered = true;
             impl->fall_detector.RegisterCallback([impl](const VisionSDKEvent& e) {
-                if (hermes_io::enabled() && (e.is_fall_detected || e.is_bed_exit)) {
+                // v2.1.1: gated by the recorder's own on/off (EventRecording_v1.enable),
+                // not by hermes_io -- event recording is allowed in production builds.
+                if (impl->event_recorder.IsActive() && (e.is_fall_detected || e.is_bed_exit)) {
                     std::vector<uint8_t> bg;
                     if (!impl->event_recorder.IsCapturing()) {
                         // Only the first trigger of a capture needs the background.
@@ -114,7 +211,7 @@ using namespace VisionSDK;
 VisionSDK::VisionSDK::VisionSDK() : pImpl(std::unique_ptr<Impl>(new Impl())) {}
 VisionSDK::VisionSDK::~VisionSDK() = default;
 
-#define VISION_SDK_VERSION_INTERNAL "2.1.0"
+#define VISION_SDK_VERSION_INTERNAL "2.1.2"
 
 const char* VisionSDK::VisionSDK::GetVersion() {
     return VISION_SDK_VERSION_INTERNAL;
@@ -123,6 +220,9 @@ const char* VisionSDK::VisionSDK::GetVersion() {
 StatusCode VisionSDK::VisionSDK::Init(const std::string& model_path, int num_threads) {
     try {
     if(pImpl->initialized) return StatusCode::ERROR_INVALID_INPUT;
+    pImpl->init_tid = CurrentTid();
+    std::printf("[SDK] HermesII SDK v%s Init on thread tid=%ld (all SDK calls must use this thread)\n", VISION_SDK_VERSION_INTERNAL, pImpl->init_tid);
+    std::fflush(stdout);
     // ---- [sdk.ini] Read debug logging config ----
     {
         bool save_txt = false;
@@ -183,14 +283,31 @@ StatusCode VisionSDK::VisionSDK::Init(const std::string& model_path, int num_thr
         pImpl->config.enable_save_bg_mask=false;
         pImpl->event_record_self_test=false;
     }
+    // ---- [PARAM-DUMP] BackgroundControl (v2.1.2) ----
+    // SetConfig(BackgroundControl_v1) returns before the InternalConfig dump, so
+    // print the values actually handed to the detector here, once, at Init.
+    if(pImpl->background_configured) {
+        const auto& b=pImpl->background_config;
+        std::printf("[PARAM-DUMP] ===== BackgroundControl_v1 (set by caller) =====\n");
+        std::printf("[PARAM-DUMP]  enable_bg_stability               = %u\n", b.enable_bg_stability);
+        std::printf("[PARAM-DUMP]  bg_stability_window_ms            = %u\n", b.bg_stability_window_ms);
+        std::printf("[PARAM-DUMP]  enable_yolo                       = %u\n", b.enable_yolo);
+        std::printf("[PARAM-DUMP]  yolo_model_path                   = %s\n", b.yolo_model_path);
+    } else {
+        std::printf("[PARAM-DUMP] ===== BackgroundControl_v1 NOT set by caller: "
+                    "bg_stability/yolo follow HERMES_* environment (default off) =====\n");
+    }
+    std::printf("[PARAM-DUMP] ==========================================\n");
+    std::fflush(stdout);
     const auto background_result=pImpl->fall_detector.ConfigureBackground(
         pImpl->background_configured?&pImpl->background_config:nullptr);
     if(background_result!=StatusCode::OK) return background_result;
     // Pass merged config to FallDetector
     pImpl->fall_detector.SetConfig(pImpl->config);
 
-    // Event recording is default-on: hook the recorder into the detector even
-    // if the caller never registers a callback or sends EventRecording_v1.
+    // Hook the recorder into the detector even if the caller never registers a
+    // callback. Recording itself stays OFF until SetConfig(EventRecording_v1)
+    // with enable=true (v2.1.1: off by default, system integrator decides).
     Impl::EnsureInternalCallback(pImpl.get());
 
     if (pImpl->event_record_self_test) {
@@ -213,15 +330,27 @@ StatusCode VisionSDK::VisionSDK::Init(const std::string& model_path, int num_thr
 }
 
 StatusCode VisionSDK::VisionSDK::Release() {
+    // Exceptions must not escape the public API (v2.1.1).
+    try {
     pImpl->event_recorder.Shutdown(); // flush pending event recording first
     pImpl->fall_detector.Release();
     pImpl->initialized=false;
     pImpl->input_buffer=nullptr;
     std::cout << "VisionSDK Released." << std::endl;
     return StatusCode::OK;
+    } catch(const std::exception& e) {
+        pImpl->ReportApiError("Release", e.what());
+    } catch(...) {
+        pImpl->ReportApiError("Release", "unknown exception");
+    }
+    pImpl->initialized=false;
+    pImpl->input_buffer=nullptr;
+    return StatusCode::ERROR_INIT_FAILED;
 }
 
 StatusCode VisionSDK::VisionSDK::SetConfig(const void* config) {
+    // Exceptions must not escape the public API (v2.1.1).
+    try {
     if (!config) return StatusCode::ERROR_INVALID_INPUT;
 
     // Use ConfigHeader to identify type and version
@@ -230,7 +359,10 @@ StatusCode VisionSDK::VisionSDK::SetConfig(const void* config) {
     // v1 = original caller (e.g. old mediad); v2 = caller that also carries the
     // appended new fields. Both are accepted; per-case reads gate the new fields
     // on version >= 2 so a v1 caller never reads past its (shorter) struct.
-    if (header->version != 1 && header->version != 2) {
+    // v3 (v2.1.1) = FallDetection_v3 caller that also carries enable_fall_detection /
+    // enable_bed_exit_detection; only FallDetection_v3 defines a v3 layout.
+    const bool fall_v3 = (header->type == ConfigType::FallDetection_v3 && header->version == 3);
+    if (header->version != 1 && header->version != 2 && !fall_v3) {
         std::cerr << "Error: Unsupported config version: " << header->version << std::endl;
         return StatusCode::ERROR_INVALID_INPUT;
     }
@@ -373,13 +505,25 @@ StatusCode VisionSDK::VisionSDK::SetConfig(const void* config) {
             pImpl->config.projection_use_foreground = c->projection_use_foreground;
             pImpl->config.enable_edge_drop_filter = c->enable_edge_drop_filter; // NEW
             pImpl->config.enable_fall_and_bed_exit = c->enable_fall_and_bed_exit; // NEW
-            // Same ABI-safe copy as ObjectExtraction: bg_protect_* are appended, so a v1
-            // caller's struct ends at bg_protect_max_frames. Copy only the prefix.
-            if (c->header.version >= 2) {
+            // v2.1.1: separate fall / bed-exit switches, appended at the struct end.
+            // Older (v1/v2) callers don't carry them -> both on (master switch only).
+            if (c->header.version >= 3) {
+                pImpl->config.enable_fall_detection = c->enable_fall_detection;
+                pImpl->config.enable_bed_exit_detection = c->enable_bed_exit_detection;
+            } else {
+                pImpl->config.enable_fall_detection = true;
+                pImpl->config.enable_bed_exit_detection = true;
+            }
+            // Same ABI-safe copy as ObjectExtraction: fields are appended, so an older
+            // caller's struct ends earlier (v1: before bg_protect_max_frames, v2: before
+            // enable_fall_detection). Copy only the prefix it actually carries.
+            if (c->header.version >= 3) {
                 pImpl->event_recorder.SetFallConfig(*c);
             } else {
                 FallDetection_v3 safe{};
-                std::memcpy(&safe, c, offsetof(FallDetection_v3, bg_protect_max_frames));
+                std::memcpy(&safe, c, c->header.version >= 2
+                                          ? offsetof(FallDetection_v3, enable_fall_detection)
+                                          : offsetof(FallDetection_v3, bg_protect_max_frames));
                 pImpl->event_recorder.SetFallConfig(safe);
             }
             break;
@@ -405,8 +549,10 @@ StatusCode VisionSDK::VisionSDK::SetConfig(const void* config) {
             const auto* c = static_cast<const EventRecording_v1*>(config);
             if (c->header.version >= 2)   // pc_output_base is appended; only read from new callers
                 if(hermes_io::enabled()) pImpl->event_recorder.SetPcOutputBase(c->pc_output_base);
-            pImpl->event_recorder.Configure(false, c->pre_frames, c->post_frames, c->store_raw);
-            if (c->enable) Impl::EnsureInternalCallback(pImpl.get()); //20260915 => c->enable改成false
+            // v2.1.1: honor the caller's enable (was hard-wired to false on 2026-09-15).
+            // The system integrator decides; production builds may record events.
+            pImpl->event_recorder.Configure(c->enable, c->pre_frames, c->post_frames, c->store_raw);
+            if (c->enable) Impl::EnsureInternalCallback(pImpl.get());
             // Recorder is independent of InternalConfig; nothing to merge.
             return StatusCode::OK;
         }
@@ -489,10 +635,18 @@ StatusCode VisionSDK::VisionSDK::SetConfig(const void* config) {
     printf("[PARAM-DUMP]  min_trigger_area                  = %d\n", cfg.min_trigger_area);
     printf("[PARAM-DUMP]  momentum_calc_type                = %d\n", cfg.momentum_calc_type);
     printf("[PARAM-DUMP]  enable_fall_and_bed_exit          = %d\n", (int)cfg.enable_fall_and_bed_exit);
+    printf("[PARAM-DUMP]  enable_fall_detection             = %d\n", (int)cfg.enable_fall_detection);
+    printf("[PARAM-DUMP]  enable_bed_exit_detection         = %d\n", (int)cfg.enable_bed_exit_detection);
     printf("[PARAM-DUMP] ==========================================\n");
     // ---- [PARAM-DUMP] end ----
 
     return StatusCode::OK;
+    } catch(const std::exception& e) {
+        pImpl->ReportApiError("SetConfig", e.what());
+    } catch(...) {
+        pImpl->ReportApiError("SetConfig", "unknown exception");
+    }
+    return StatusCode::ERROR_INIT_FAILED;
 }
 
 StatusCode VisionSDK::VisionSDK::RunInference(const Image& img, std::vector<DetectionResult>& results) {
@@ -537,6 +691,8 @@ StatusCode VisionSDK::VisionSDK::FuseImages3D(const Image& imgA, const CameraInt
 
 StatusCode VisionSDK::VisionSDK::SetInputMemory(unsigned char* buffer, int width, int height, int channels, uint64_t timestamp) {
     if (!buffer) return StatusCode::ERROR_INVALID_INPUT;
+    // Exceptions (e.g. bad_alloc) must not escape the public API (v2.1.1).
+    try {
     
     // Perform deep copy to internal buffer to prevent memory corruption or lifetime issues from external buffers
     int size = width * height * channels;
@@ -552,6 +708,13 @@ StatusCode VisionSDK::VisionSDK::SetInputMemory(unsigned char* buffer, int width
     pImpl->input_timestamp = timestamp;
 
     return StatusCode::OK;
+    } catch(const std::exception& e) {
+        pImpl->ReportApiError("SetInputMemory", e.what());
+    } catch(...) {
+        pImpl->ReportApiError("SetInputMemory", "unknown exception");
+    }
+    pImpl->input_buffer = nullptr;   // never process a half-copied frame
+    return StatusCode::ERROR_INVALID_INPUT;
 }
 
 StatusCode VisionSDK::VisionSDK::SetBackground(const unsigned char* buffer, int width, int height, int channels) {
@@ -565,7 +728,15 @@ StatusCode VisionSDK::VisionSDK::SetBackground(const unsigned char* buffer, int 
     frame.channels = channels;
     frame.timestamp = 0; 
 
-    pImpl->fall_detector.SetBackground(frame);
+    try {
+        pImpl->fall_detector.SetBackground(frame);
+    } catch(const std::exception& e) {
+        pImpl->ReportApiError("SetBackground", e.what());
+        return StatusCode::ERROR_INVALID_INPUT;
+    } catch(...) {
+        pImpl->ReportApiError("SetBackground", "unknown exception");
+        return StatusCode::ERROR_INVALID_INPUT;
+    }
     return StatusCode::OK;
 }
 
@@ -575,6 +746,10 @@ void VisionSDK::VisionSDK::GetBackgroundImage(std::vector<uint8_t>& out_bg) cons
 
 StatusCode VisionSDK::VisionSDK::ProcessNextFrame() {
     if (!pImpl->initialized || !pImpl->input_buffer) return StatusCode::ERROR_INVALID_INPUT;
+    // Exceptions must not escape the public API (v2.1.1): an uncaught throw here
+    // used to unwind into the caller's dispatch thread and abort the whole process.
+    try {
+    pImpl->DiagnoseInput(pImpl->input_width, pImpl->input_height, pImpl->input_channels, pImpl->input_timestamp);
 
     // Use VisionSDK::Image wrapper (struct)
     Image internal_img; 
@@ -586,7 +761,9 @@ StatusCode VisionSDK::VisionSDK::ProcessNextFrame() {
 
     // Spool the frame into the SD-card ring before Detect(): when the event
     // callback fires inside Detect(), the ring's newest frame is this frame.
-    if(hermes_io::enabled()) {
+    // v2.1.1: event recording follows EventRecording_v1.enable (production too).
+    // The self-test / stress triggers below are debug-only and stay behind hermes_io.
+    if (pImpl->event_recorder.IsActive()) {
     pImpl->event_recorder.PushFrame(internal_img);
 
     pImpl->recorder_frame_count++;
@@ -610,7 +787,7 @@ StatusCode VisionSDK::VisionSDK::ProcessNextFrame() {
             std::cout << "[EventRecorder] STRESS MODE: injecting a synthetic event every "
                       << pImpl->stress_interval_ << " frames (HERMES_STRESS_INTERVAL).\n";
     }
-    if (pImpl->stress_interval_ > 0 &&
+    if (hermes_io::enabled() && pImpl->stress_interval_ > 0 &&
         pImpl->recorder_frame_count % (uint64_t)pImpl->stress_interval_ == 0 &&
         !pImpl->event_recorder.IsCapturing()) {
         std::vector<uint8_t> bg;
@@ -631,12 +808,12 @@ StatusCode VisionSDK::VisionSDK::ProcessNextFrame() {
 
     // Back-fill this frame's processing time into its ring slot so event
     // recordings can report per-frame Detect() duration in the meta json.
-    if(hermes_io::enabled()) pImpl->event_recorder.RecordProcessTime((uint64_t)duration);
+    if (pImpl->event_recorder.IsActive()) pImpl->event_recorder.RecordProcessTime((uint64_t)duration);
 
     // Snapshot the decision-relevant state (objects, blocks, momentum, ...)
     // for this frame so event recordings can explain WHY a fall / bed-exit
     // was decided (dumped to <event>.analysis.jsonl at finalize).
-    if (hermes_io::enabled() && pImpl->event_recorder.IsActive()) {
+    if (pImpl->event_recorder.IsActive()) {
         const int kMaxAnalysisObjects = 8;
         EventRecorder::FrameAnalysis fa;
         fa.timestamp_ms = pImpl->input_timestamp;
@@ -683,6 +860,12 @@ StatusCode VisionSDK::VisionSDK::ProcessNextFrame() {
     if (ret != StatusCode::OK) return StatusCode::ERROR_INVALID_INPUT;
     
     return StatusCode::OK;
+    } catch(const std::exception& e) {
+        pImpl->ReportApiError("ProcessNextFrame", e.what());
+    } catch(...) {
+        pImpl->ReportApiError("ProcessNextFrame", "unknown exception");
+    }
+    return StatusCode::ERROR_INFERENCE_FAILED;
 }
 
 void VisionSDK::VisionSDK::RegisterVisionSDKCallback(VisionSDKCallback callback) {
@@ -691,9 +874,16 @@ void VisionSDK::VisionSDK::RegisterVisionSDKCallback(VisionSDKCallback callback)
 }
 
 void VisionSDK::VisionSDK::SetBedRegion(const std::vector<std::pair<int, int>>& points) {
+    // Exceptions must not escape the public API (v2.1.1).
+    try {
     pImpl->fall_detector.SetBedRegion(points);
     // Keep a copy for event recordings: written into each event's meta json.
     pImpl->event_recorder.SetBedRegion(points);
+    } catch(const std::exception& e) {
+        pImpl->ReportApiError("SetBedRegion", e.what());
+    } catch(...) {
+        pImpl->ReportApiError("SetBedRegion", "unknown exception");
+    }
 }
 
 std::vector<std::pair<int, int>> VisionSDK::VisionSDK::GetBedRegion() {

@@ -447,19 +447,19 @@ int run_counter(int argc, char** argv) {
     motionCfg.block_change_threshold = cfg.getFloat("Motion.Block_Difference_Ratio_Threshold", 0.03f);
     motionCfg.search_mode = cfg.getInt("Motion.Search_Mode", 1);
     motionCfg.enable_block_decay = (cfg.getInt("Motion.Enable_Block_Decay", 1) != 0);
-    motionCfg.block_decay_frames = cfg.getInt("Motion.Block_Decay_Frames", 3);
+    motionCfg.block_decay_frames = cfg.getInt("Motion.Block_Decay_Frames", 4);
     motionCfg.enable_block_dilation = (cfg.getInt("Motion.Enable_Block_Dilation", 1) != 0);
     motionCfg.block_dilation_threshold = cfg.getInt("Motion.Block_Dilation_Threshold", 2);
 
     VisionSDK::ObjectExtraction_v1 objCfg;
     objCfg.header.type = VisionSDK::ConfigType::ObjectExtraction_v1;
     objCfg.header.version = 2;   // v2: carries appended Object.* new fields
-    objCfg.object_merge_radius = cfg.getInt("Object.Block_Merge_Range", 3);
-    objCfg.foreground_merge_radius = cfg.getInt("Object.Foreground_Merge_Range", 1);
+    objCfg.object_merge_radius = cfg.getInt("Object.Block_Merge_Range", 2);
+    objCfg.foreground_merge_radius = cfg.getInt("Object.Foreground_Merge_Range", 10);
     objCfg.object_extraction_threshold = 2.0f;
     objCfg.tracking_overlap_threshold = cfg.getFloat("Tracking.Tracking_Overlap_Threshold", 0.5f);
-    objCfg.tracking_mode = cfg.getInt("Tracking.Tracking_Mode", 1);
-    objCfg.tracking_ttl = cfg.getInt("Tracking.Tracking_TTL", 60);
+    objCfg.tracking_mode = cfg.getInt("Tracking.Tracking_Mode", 4);
+    objCfg.tracking_ttl = cfg.getInt("Tracking.Tracking_TTL", 30);
     objCfg.merge_overlapping_enable = (cfg.getInt("Object.Merge_Overlapping_Enable", 0) != 0);
     objCfg.merge_overlapping_iou = cfg.getFloat("Object.Merge_Overlapping_IoU", 0.3f);
     objCfg.merge_tracked_enable = (cfg.getInt("Object.Merge_Tracked_Enable", 0) != 0);
@@ -473,10 +473,10 @@ int run_counter(int argc, char** argv) {
 
     VisionSDK::FallDetection_v3 fallCfg;
     fallCfg.header.type = VisionSDK::ConfigType::FallDetection_v3;
-    fallCfg.header.version = 2;  // v2: carries appended BG_Protect_* fields
-    fallCfg.fall_movement_threshold = cfg.getFloat("FallDetect.Fall_Detect_Minimum_Strength", 3.0f);
-    fallCfg.fall_strong_threshold = cfg.getFloat("FallDetect.Fall_Detect_Strong_Strength", 8.0f);
-    fallCfg.fall_acceleration_threshold = cfg.getFloat("FallDetect.Fall_Detect_Acceleration_Threshold", 5.0f);
+    fallCfg.header.version = 3;  // v3 (SDK 2.1.1): carries appended BG_Protect_* + Enable_Fall/Bed_Exit_Detection
+    fallCfg.fall_movement_threshold = cfg.getFloat("FallDetect.Fall_Detect_Minimum_Strength", 2.5f);
+    fallCfg.fall_strong_threshold = cfg.getFloat("FallDetect.Fall_Detect_Strong_Strength", 6.0f);
+    fallCfg.fall_acceleration_threshold = cfg.getFloat("FallDetect.Fall_Detect_Acceleration_Threshold", -4.0f);
     fallCfg.fall_acceleration_upper_threshold = cfg.getFloat("FallDetect.Fall_Detect_Accel_Upper_Threshold", 6.0f);
     fallCfg.fall_acceleration_lower_threshold = cfg.getFloat("FallDetect.Fall_Detect_Accel_Lower_Threshold", -4.0f);
     fallCfg.bed_pixel_ratio_threshold = cfg.getFloat("FallDetect.Fall_Detect_Bed_Pixel_Ratio_Threshold", 0.15f);
@@ -489,8 +489,8 @@ int run_counter(int argc, char** argv) {
     fallCfg.enable_face_detection = cfg.getInt("FallDetect.Enable_Face_Detection", 0)!=0;
     fallCfg.face_detect_interval_frames = cfg.getInt("FallDetect.Face_Detect_Interval_Frames", 8);
     fallCfg.enable_edge_drop_filter = (cfg.getInt("FallDetect.Enable_Edge_Drop_Filter", 1) != 0);
-    fallCfg.enable_bed_exit_verification = true;
-    fallCfg.enable_block_shrink_verification = true;
+    fallCfg.enable_bed_exit_verification = (cfg.getInt("FallDetect.Enable_Bed_Exit_Verification", 0) != 0);
+    fallCfg.enable_block_shrink_verification = (cfg.getInt("FallDetect.Enable_Block_Shrink_Verification", 0) != 0);
     fallCfg.enable_save_bg_mask = (cfg.getInt("FallDetect.Enable_Save_BG_Mask", 1) != 0);
     fallCfg.bg_init_start_frame = cfg.getInt("FallDetect.BG_Init_Start_Frame", 2);
     fallCfg.bg_init_end_frame = cfg.getInt("FallDetect.BG_Init_End_Frame", 5);
@@ -508,6 +508,8 @@ int run_counter(int argc, char** argv) {
     fallCfg.perspective_point_y = cfg.getInt("OpticalFlow.PerspectivePointY", 474);
     fallCfg.min_trigger_area = cfg.getInt("OpticalFlow.MinTriggerArea", 2000);
     fallCfg.enable_fall_and_bed_exit = true;
+    fallCfg.enable_fall_detection = (cfg.getInt("FallDetect.Enable_Fall_Detection", 1) != 0);
+    fallCfg.enable_bed_exit_detection = (cfg.getInt("FallDetect.Enable_Bed_Exit_Detection", 1) != 0);
 
     VisionSDK::ImageRelated_v1 imgCfg;
     imgCfg.header.type = VisionSDK::ConfigType::ImageRelated_v1;
@@ -532,14 +534,19 @@ int run_counter(int argc, char** argv) {
         return 1;
     }
 
-    // Event recording: OFF for the plain PC counter and for the edge/SD build.
+    // Event recording: controlled by [EventRecording] Enable in the ini (default OFF).
     // In the PC analysis build (-DEVENT_RECORDER_PC_ANALYSIS=1, set by makefile2)
     // we instead turn it on in whole-session sidecar mode, so a <input>.analysis.json
     // (+ .meta.json) is written next to the input .gray for reviewing detection.
     VisionSDK::EventRecording_v1 recCfg;
     recCfg.header.type = VisionSDK::ConfigType::EventRecording_v1;
     recCfg.header.version = 2;   // v2: carries appended pc_output_base
-    recCfg.enable = false;
+    // SDK 2.1.1+: event recording works in production builds too, controlled only by
+    // enable. Off unless [EventRecording] Enable=1 in the ini (batch runs keep it off).
+    recCfg.enable = (cfg.getInt("EventRecording.Enable", 0) != 0);
+    recCfg.pre_frames = cfg.getInt("EventRecording.Pre_Frames", 300);
+    recCfg.post_frames = cfg.getInt("EventRecording.Post_Frames", 150);
+    recCfg.store_raw = (cfg.getInt("EventRecording.Store_Raw", 1) != 0);
 #if EVENT_RECORDER_PC_ANALYSIS
     // Sidecar base = input .gray path with the .gray suffix stripped (same stem
     // as the .events.json this tool already writes). Must outlive SetConfig().

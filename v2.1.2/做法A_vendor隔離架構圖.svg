@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="940" viewBox="0 0 1400 940" font-family="'Noto Sans CJK TC','Noto Sans CJK SC',sans-serif">
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="ahr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/>
+    </marker>
+    <marker id="ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1e8449"/>
+    </marker>
+    <marker id="ahb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1f5fa8"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1400" height="940" fill="#ffffff"/>
+
+  <!-- Title -->
+  <text x="700" y="46" text-anchor="middle" font-size="28" font-weight="700" fill="#222">做法 A：把廠商 NPU 靜態庫隔離成獨立的 libHermesII_npu_vendor.so</text>
+  <text x="700" y="78" text-anchor="middle" font-size="16" fill="#555">廠商 .a 夾帶了 C++ 標準庫內部資料的「私有副本」（HIDDEN）。只要和 SDK 一起 link，SDK 就會誤用私有副本。</text>
+
+  <!-- ================= LEFT: before ================= -->
+  <rect x="30" y="100" width="650" height="555" rx="14" fill="#fdf2f1" stroke="#e6b0aa" stroke-width="2"/>
+  <rect x="30" y="100" width="650" height="44" rx="14" fill="#c0392b"/>
+  <rect x="30" y="126" width="650" height="18" fill="#c0392b"/>
+  <text x="355" y="130" text-anchor="middle" font-size="19" font-weight="700" fill="#fff">修正前（v2.1.0 以前）：廠商 .a 直接 link 進 SDK</text>
+
+  <!-- mediad -->
+  <rect x="255" y="162" width="200" height="46" rx="8" fill="#eceff1" stroke="#78909c" stroke-width="2"/>
+  <text x="355" y="191" text-anchor="middle" font-size="18" font-weight="700" fill="#333">mediad</text>
+  <line x1="355" y1="208" x2="355" y2="236" stroke="#444" stroke-width="2" marker-end="url(#ah)"/>
+
+  <!-- sdk.so (polluted) -->
+  <rect x="70" y="240" width="570" height="235" rx="10" fill="#fff" stroke="#c0392b" stroke-width="2.5" stroke-dasharray="8 5"/>
+  <text x="90" y="266" font-size="18" font-weight="700" fill="#c0392b">libHermesII_sdk.so（一顆 .so 裡混在一起）</text>
+
+  <rect x="95" y="282" width="240" height="70" rx="8" fill="#e8f0fb" stroke="#5b8bd0" stroke-width="1.5"/>
+  <text x="215" y="312" text-anchor="middle" font-size="17" font-weight="700" fill="#1f3f73">SDK 程式碼（C++）</text>
+  <text x="215" y="336" text-anchor="middle" font-size="14" fill="#1f3f73">std::string、iostream</text>
+
+  <rect x="375" y="282" width="240" height="70" rx="8" fill="#fff4e0" stroke="#d68910" stroke-width="1.5"/>
+  <text x="495" y="310" text-anchor="middle" font-size="17" font-weight="700" fill="#7e5109">廠商 NPU .a</text>
+  <text x="495" y="334" text-anchor="middle" font-size="13" fill="#7e5109">libhcp_npu.a、libdcl_*.a、libmpi.a…</text>
+
+  <rect x="190" y="385" width="330" height="72" rx="8" fill="#fadbd8" stroke="#c0392b" stroke-width="2"/>
+  <text x="355" y="412" text-anchor="middle" font-size="16" font-weight="700" fill="#922b21">廠商夾帶的 std 私有副本</text>
+  <text x="355" y="437" text-anchor="middle" font-size="14" fill="#922b21">num_put::id、空字串儲存區（LOCAL）</text>
+
+  <line x1="495" y1="352" x2="440" y2="382" stroke="#d68910" stroke-width="2" marker-end="url(#ah)"/>
+  <text x="505" y="374" font-size="13" fill="#7e5109">帶進來</text>
+  <line x1="215" y1="352" x2="270" y2="382" stroke="#c0392b" stroke-width="2.5" marker-end="url(#ahr)"/>
+  <text x="96" y="374" font-size="13" font-weight="700" fill="#c0392b">SDK 被綁到私有副本</text>
+
+  <!-- libstdc++ -->
+  <rect x="190" y="510" width="330" height="60" rx="8" fill="#eceff1" stroke="#78909c" stroke-width="2"/>
+  <text x="355" y="536" text-anchor="middle" font-size="16" font-weight="700" fill="#333">系統 libstdc++.so.6</text>
+  <text x="355" y="558" text-anchor="middle" font-size="13" fill="#555">正版資料，全程式本來只該有一份</text>
+
+  <!-- mismatch -->
+  <line x1="355" y1="460" x2="355" y2="506" stroke="#c0392b" stroke-width="2.5" stroke-dasharray="5 4"/>
+  <circle cx="355" cy="484" r="15" fill="#c0392b"/>
+  <text x="355" y="490" text-anchor="middle" font-size="18" font-weight="700" fill="#fff">✕</text>
+  <text x="380" y="490" font-size="14" font-weight="700" fill="#c0392b">兩份對不上</text>
+
+  <rect x="70" y="588" width="570" height="50" rx="8" fill="#c0392b"/>
+  <text x="355" y="620" text-anchor="middle" font-size="17" font-weight="700" fill="#fff">✕ 印數字時數字消失（bad_cast）　✕ std::string 跨模組當機</text>
+
+  <!-- ================= RIGHT: approach A ================= -->
+  <rect x="720" y="100" width="650" height="555" rx="14" fill="#eef8f1" stroke="#a9dfbf" stroke-width="2"/>
+  <rect x="720" y="100" width="650" height="44" rx="14" fill="#1e8449"/>
+  <rect x="720" y="126" width="650" height="18" fill="#1e8449"/>
+  <text x="1045" y="130" text-anchor="middle" font-size="19" font-weight="700" fill="#fff">做法 A（v2.1.1 起）：廠商 .a 關在獨立的 vendor.so</text>
+
+  <!-- mediad -->
+  <rect x="790" y="162" width="250" height="56" rx="8" fill="#eceff1" stroke="#78909c" stroke-width="2"/>
+  <text x="915" y="186" text-anchor="middle" font-size="18" font-weight="700" fill="#333">mediad</text>
+  <text x="915" y="207" text-anchor="middle" font-size="13" fill="#555">只 link libHermesII_sdk.so</text>
+  <line x1="915" y1="218" x2="915" y2="246" stroke="#444" stroke-width="2" marker-end="url(#ah)"/>
+
+  <!-- sdk.so clean -->
+  <rect x="755" y="250" width="320" height="120" rx="10" fill="#fff" stroke="#1e8449" stroke-width="2.5"/>
+  <text x="915" y="280" text-anchor="middle" font-size="18" font-weight="700" fill="#1e8449">libHermesII_sdk.so</text>
+  <rect x="775" y="292" width="280" height="62" rx="8" fill="#e8f0fb" stroke="#5b8bd0" stroke-width="1.5"/>
+  <text x="915" y="318" text-anchor="middle" font-size="16" font-weight="700" fill="#1f3f73">SDK 程式碼（C++）</text>
+  <text x="915" y="341" text-anchor="middle" font-size="13" fill="#1f3f73">不含任何廠商 .a</text>
+
+  <!-- vendor.so -->
+  <rect x="1115" y="250" width="235" height="250" rx="10" fill="#eaf1fb" stroke="#1f5fa8" stroke-width="2.5"/>
+  <text x="1232" y="276" text-anchor="middle" font-size="15" font-weight="700" fill="#1f5fa8">libHermesII_npu_vendor.so</text>
+  <rect x="1135" y="290" width="195" height="62" rx="8" fill="#fff4e0" stroke="#d68910" stroke-width="1.5"/>
+  <text x="1232" y="316" text-anchor="middle" font-size="15" font-weight="700" fill="#7e5109">廠商 NPU .a</text>
+  <text x="1232" y="338" text-anchor="middle" font-size="12" fill="#7e5109">npu/*.a + libmpi.a 全部在這</text>
+  <rect x="1135" y="366" width="195" height="74" rx="8" fill="#fadbd8" stroke="#c0392b" stroke-width="1.5"/>
+  <text x="1232" y="390" text-anchor="middle" font-size="14" font-weight="700" fill="#922b21">🔒 std 私有副本</text>
+  <text x="1232" y="411" text-anchor="middle" font-size="12" fill="#922b21">local: *　鎖在裡面</text>
+  <text x="1232" y="429" text-anchor="middle" font-size="12" fill="#922b21">外面完全看不到</text>
+  <text x="1232" y="466" text-anchor="middle" font-size="12" fill="#555">廠商內部的 bad_cast</text>
+  <text x="1232" y="484" text-anchor="middle" font-size="12" fill="#555">由廠商自己接住，不影響</text>
+
+  <!-- gate: only C functions -->
+  <line x1="1077" y1="312" x2="1112" y2="312" stroke="#1f5fa8" stroke-width="3" marker-end="url(#ahb)"/>
+  <rect x="1060" y="200" width="300" height="38" rx="6" fill="#1f5fa8"/>
+  <text x="1210" y="225" text-anchor="middle" font-size="14" font-weight="700" fill="#fff">對外只開放 C 函式：TY_*、FH_*</text>
+  <line x1="1095" y1="238" x2="1095" y2="304" stroke="#1f5fa8" stroke-width="1.5" stroke-dasharray="4 3"/>
+
+  <text x="815" y="396" font-size="13" font-weight="700" fill="#1f5fa8">SDK → vendor.so：只呼叫 C 函式</text>
+  <text x="815" y="416" font-size="13" fill="#1f5fa8">（TY_NPU_*、FH_SYS_*，參數沒有 std 型別）</text>
+  <text x="815" y="436" font-size="13" fill="#1f5fa8">執行時由 RPATH $ORIGIN 在同一目錄自動載入</text>
+
+  <!-- libstdc++ -->
+  <line x1="915" y1="370" x2="915" y2="382" stroke="#1e8449" stroke-width="0"/>
+  <path d="M 795 370 L 795 520" stroke="#1e8449" stroke-width="2.5" fill="none" marker-end="url(#ahg)"/>
+  <text x="805" y="476" font-size="13" font-weight="700" fill="#1e8449">std::string、iostream</text>
+  <text x="805" y="494" font-size="13" font-weight="700" fill="#1e8449">只用正版</text>
+  <rect x="755" y="522" width="320" height="56" rx="8" fill="#d5f5e3" stroke="#1e8449" stroke-width="2"/>
+  <text x="915" y="546" text-anchor="middle" font-size="16" font-weight="700" fill="#145a32">系統 libstdc++.so.6</text>
+  <text x="915" y="567" text-anchor="middle" font-size="13" fill="#145a32">全程式唯一一份 ✓</text>
+
+  <rect x="755" y="588" width="595" height="50" rx="8" fill="#1e8449"/>
+  <text x="1052" y="620" text-anchor="middle" font-size="17" font-weight="700" fill="#fff">✓ 數字正常　✓ std::string 正常　✓ 板上驗證 T0～T6 全部 PASS</text>
+
+  <!-- ================= BOTTOM: steps ================= -->
+  <text x="30" y="700" font-size="20" font-weight="700" fill="#222">實作步驟（experiments/yolo_bg/Makefile.npu）</text>
+
+  <rect x="30" y="716" width="430" height="150" rx="10" fill="#f7f9fc" stroke="#9fb3c8" stroke-width="1.5"/>
+  <circle cx="62" cy="748" r="18" fill="#1f5fa8"/><text x="62" y="755" text-anchor="middle" font-size="18" font-weight="700" fill="#fff">1</text>
+  <text x="92" y="755" font-size="17" font-weight="700" fill="#222">廠商 .a 單獨 link 成 vendor.so</text>
+  <text x="50" y="792" font-size="13" font-family="'Noto Sans Mono CJK TC',monospace" fill="#333">g++ -shared -o libHermesII_npu_vendor.so \</text>
+  <text x="50" y="814" font-size="13" font-family="'Noto Sans Mono CJK TC',monospace" fill="#333">  -Wl,--version-script=npu_vendor.exports \</text>
+  <text x="50" y="836" font-size="13" font-family="'Noto Sans Mono CJK TC',monospace" fill="#333">  -Wl,--start-group npu/*.a libmpi.a \</text>
+  <text x="50" y="858" font-size="13" font-family="'Noto Sans Mono CJK TC',monospace" fill="#333">  -Wl,--end-group</text>
+
+  <rect x="485" y="716" width="430" height="150" rx="10" fill="#f7f9fc" stroke="#9fb3c8" stroke-width="1.5"/>
+  <circle cx="517" cy="748" r="18" fill="#1f5fa8"/><text x="517" y="755" text-anchor="middle" font-size="18" font-weight="700" fill="#fff">2</text>
+  <text x="547" y="755" font-size="17" font-weight="700" fill="#222">只開放 C 函式，其他全部鎖起來</text>
+  <text x="505" y="792" font-size="13" fill="#555">npu_vendor.exports（version script）</text>
+  <text x="505" y="818" font-size="14" font-family="'Noto Sans Mono CJK TC',monospace" fill="#333">{ global: TY_*; FH_*;</text>
+  <text x="505" y="842" font-size="14" font-family="'Noto Sans Mono CJK TC',monospace" fill="#333">  local:  *; };</text>
+  <text x="680" y="842" font-size="13" fill="#922b21">← std 私有副本變成內部符號</text>
+
+  <rect x="940" y="716" width="430" height="150" rx="10" fill="#f7f9fc" stroke="#9fb3c8" stroke-width="1.5"/>
+  <circle cx="972" cy="748" r="18" fill="#1f5fa8"/><text x="972" y="755" text-anchor="middle" font-size="18" font-weight="700" fill="#fff">3</text>
+  <text x="1002" y="755" font-size="17" font-weight="700" fill="#222">SDK 只 link vendor.so</text>
+  <text x="960" y="792" font-size="13" font-family="'Noto Sans Mono CJK TC',monospace" fill="#333">g++ -shared -o libHermesII_sdk.so *.o \</text>
+  <text x="960" y="814" font-size="13" font-family="'Noto Sans Mono CJK TC',monospace" fill="#333">  -lHermesII_npu_vendor \</text>
+  <text x="960" y="836" font-size="13" font-family="'Noto Sans Mono CJK TC',monospace" fill="#333">  -Wl,-rpath,'$ORIGIN'</text>
+  <text x="960" y="858" font-size="13" fill="#555">（不直接 link 任何廠商 .a）</text>
+
+  <!-- footer -->
+  <rect x="30" y="884" width="1340" height="40" rx="8" fill="#fff8e1" stroke="#f0c36d" stroke-width="1.5"/>
+  <text x="700" y="910" text-anchor="middle" font-size="15" fill="#5d4037"><tspan font-weight="700">系統端只要：</tspan>mediad 只 link libHermesII_sdk.so　·　兩顆 .so 放在同一目錄（例如 /usr/lib）並一起更新　·　mediad 不需要其他設定</text>
+</svg>

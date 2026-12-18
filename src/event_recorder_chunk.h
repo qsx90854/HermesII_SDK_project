@@ -130,7 +130,7 @@ private:
     bool OverlapsRetained(uint64_t chunk_id) const;   // caller holds mtx_
 
     // --- configuration (SDK thread) ---
-    bool enabled_ = true;
+    bool enabled_ = false;   // v2.1.1: off until SetConfig(EventRecording_v1{enable=true})
     int pre_frames_ = 300;
     int post_frames_ = 150;
     bool store_raw_ = true;          // false => never retain chunks (json/analysis only)

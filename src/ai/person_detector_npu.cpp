@@ -45,7 +45,14 @@ struct PersonDetectorNpu::Impl {
   if(out.type!=E_TY_BLOB_DATA||t.dataType!=E_TY_FLOAT||t.numDims!=3||t.dims[0]!=1||t.dims[1]!=6300||t.dims[2]!=7)throw std::runtime_error("Expected float32 [1,6300,7] people output");
   T_TY_TaskCfgParam tc{};check(TY_NPU_GetTaskMemSize(model,&tc,&task_mem),"Person task memory");allocSegments(task_mem);
   check(TY_NPU_CreateTask(model,&tc,&task_mem,&task),"Create person task");alloc(output.dataOut,6300*7*sizeof(float));
+  std::printf("[PersonDetector] NPU model loaded: %s (%lld bytes), output float32 [1,6300,7]\n",c.model_path.c_str(),(long long)(std::streamoff)size);std::fflush(stdout);
+ }catch(const std::exception& e){
+  std::printf("[PersonDetector] NPU model load FAILED: %s (model=%s)\n",e.what(),c.model_path.c_str());std::fflush(stdout);
+  cleanup();throw;
  }catch(...){cleanup();throw;}}
+ // Stream reset: finish/discard the outstanding request but keep model, task and the
+ // NPU runtime reference, so no hermes_npu::acquire() happens mid-stream.
+ bool reset(){hermes_npu::admission().cancel(this);if(!drain())throw std::runtime_error("Cannot drain person NPU on stream reset");result={};return true;}
  bool drain(){if(!pending)return true;E_TY_Bool done=E_TY_FALSE;int rc=TY_NPU_Query(E_TY_NPU_ID_0,nn,&done,1);if(rc||done!=E_TY_TRUE){std::fprintf(stderr,"Person NPU drain failed (%d); retaining live resources\n",rc);return false;}pending=false;hermes_npu::admission().complete(this);return true;}
  void cleanup(){hermes_npu::admission().cancel(this);if(!drain())return;
   if(task)TY_NPU_ReleaseTask(task);
@@ -81,5 +88,6 @@ PersonDetectorNpu::PersonDetectorNpu(const Config&c):impl_(new Impl(c)){}
 PersonDetectorNpu::~PersonDetectorNpu()=default;
 bool PersonDetectorNpu::TrySubmit(const uint8_t*p,int w,int h,uint64_t ts,uint64_t id){return impl_->submit(p,w,h,ts,id);}
 bool PersonDetectorNpu::TryGetResult(Result&r){return impl_->poll(r);}
+bool PersonDetectorNpu::Reset(){return impl_->reset();}
 void PersonDetectorNpu::Shutdown(){impl_->stopped=true;hermes_npu::admission().cancel(impl_.get());if(!impl_->drain())throw std::runtime_error("Cannot drain person NPU");impl_->cleanup();}
 }
